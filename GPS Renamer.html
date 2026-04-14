@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GPS Renamer</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/exifr/dist/full.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/piexifjs/piexif.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Inter', sans-serif;
+    background: #f0efed;
+    color: #1a1a1a;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 24px;
+  }
+
+  .app {
+    width: 100%;
+    max-width: 760px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  header h1 {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+  }
+  header p {
+    margin-top: 6px;
+    color: #666;
+    font-size: 14px;
+  }
+
+  .card {
+    background: #fff;
+    border: 1px solid #e0dedd;
+    border-radius: 12px;
+    padding: 24px;
+  }
+
+  .drop-zone {
+    border: 2px dashed #d0cecc;
+    border-radius: 10px;
+    padding: 40px 24px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .2s, background .2s;
+  }
+  .drop-zone:hover, .drop-zone.active {
+    border-color: #333;
+    background: #fafaf9;
+  }
+  .drop-zone .icon { font-size: 32px; margin-bottom: 12px; }
+  .drop-zone h2 { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+  .drop-zone p { font-size: 13px; color: #888; }
+  .drop-zone.has-folder { border-style: solid; border-color: #333; }
+  .drop-zone.has-folder .icon { font-size: 28px; }
+
+  .stats-row {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .stat {
+    flex: 1;
+    min-width: 120px;
+    background: #f7f6f4;
+    border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .stat .val { font-size: 28px; font-weight: 600; line-height: 1; }
+  .stat .lbl { font-size: 12px; color: #888; margin-top: 4px; }
+  .stat.gps .val { color: #1a7a3c; }
+  .stat.nogps .val { color: #c47800; }
+  .stat.skip .val { color: #999; }
+
+  button {
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    padding: 10px 20px;
+    transition: opacity .15s, transform .1s;
+  }
+  button:active { transform: scale(.98); }
+  button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
+
+  .btn-primary {
+    background: #1a1a1a;
+    color: #fff;
+    width: 100%;
+    padding: 14px;
+    font-size: 15px;
+    border-radius: 10px;
+  }
+  .btn-primary:not(:disabled):hover { background: #333; }
+
+  .progress-wrap {
+    background: #f0efed;
+    border-radius: 6px;
+    height: 6px;
+    overflow: hidden;
+  }
+  .progress-bar {
+    height: 100%;
+    background: #1a1a1a;
+    width: 0%;
+    transition: width .3s;
+    border-radius: 6px;
+  }
+  .progress-label {
+    font-size: 12px;
+    color: #888;
+    margin-top: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .log {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    background: #1a1a1a;
+    color: #d4d4d4;
+    border-radius: 10px;
+    padding: 16px;
+    height: 320px;
+    overflow-y: auto;
+    line-height: 1.7;
+    display: none;
+  }
+  .log .ok   { color: #4ec94e; }
+  .log .warn { color: #f0b429; }
+  .log .err  { color: #f47272; }
+  .log .dim  { color: #666; }
+  .log .place { color: #7eb8f7; }
+
+  .result-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .result-card {
+    background: #f7f6f4;
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+  }
+  .result-card .num { font-size: 32px; font-weight: 600; line-height: 1; }
+  .result-card .txt { font-size: 12px; color: #888; margin-top: 4px; }
+  .result-card.ok .num { color: #1a7a3c; }
+  .result-card.warn .num { color: #c47800; }
+  .result-card.dim .num { color: #aaa; }
+
+  .browser-warn {
+    background: #fff8e6;
+    border: 1px solid #f0c040;
+    border-radius: 10px;
+    padding: 14px 18px;
+    font-size: 13px;
+    color: #7a5800;
+    display: none;
+  }
+
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <h1>GPS Renamer</h1>
+    <p>Dette verktøyet slår opp stedsnavn basert på filenes EXIF-GPS-data og gir bildene nye navn. Filene kopieres til mappen <strong>renamed</strong>.</p>
+    <p style="margin-top:8px;font-size:12px;color:#999">
+      Stedsnavn hentes fra <a href="https://nominatim.openstreetmap.org" target="_blank" style="color:#999;text-decoration:underline">Nominatim</a>
+      — OpenStreetMap sitt gratis reverse geocoding-API. Kun GPS-koordinater sendes (ingen bilder). Maks 1 spørring/sek per OSM sine retningslinjer.
+    </p>
+  </header>
+
+  <div class="browser-warn" id="browserWarn">
+    Denne appen krever Chrome eller Edge. Safari støtter ikke lokal filskriving.
+  </div>
+
+  <!-- STEG 1: Mappevelger -->
+  <div id="stateStart">
+    <div class="card">
+      <div class="drop-zone" id="dropZone">
+        <div class="icon">📁</div>
+        <h2>Velg bildemappe</h2>
+        <p>Støtter .jpg, .jpeg, .png, .raf</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEG 2: Klar til kjøring -->
+  <div id="stateReady" style="display:none">
+    <div class="card">
+      <div class="drop-zone has-folder" id="folderDisplay">
+        <div class="icon">✅</div>
+        <h2 id="folderName"></h2>
+        <p id="folderFilesFound"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="stats-row">
+        <div class="stat"><div class="val" id="statTotal">0</div><div class="lbl">Filer funnet</div></div>
+        <div class="stat gps"><div class="val" id="statGps">0</div><div class="lbl">Med EXIF-GPS</div></div>
+        <div class="stat nogps"><div class="val" id="statNoGps">0</div><div class="lbl">Uten GPS</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <button class="btn-primary" id="runBtn">Kjør GPS Renamer</button>
+    </div>
+  </div>
+
+  <!-- STEG 3: Kjører -->
+  <div id="stateRunning" style="display:none">
+    <div class="card">
+      <div class="progress-wrap"><div class="progress-bar" id="progressBar"></div></div>
+      <div class="progress-label" id="progressLabel">Klargjør…</div>
+    </div>
+    <div class="log" id="log"></div>
+  </div>
+
+  <!-- STEG 4: Ferdig -->
+  <div id="stateDone" style="display:none">
+    <div class="card">
+      <div class="result-grid">
+        <div class="result-card ok"><div class="num" id="resDone">0</div><div class="txt">Omdøpt</div></div>
+        <div class="result-card warn"><div class="num" id="resNogps">0</div><div class="txt">Uten GPS — kopiert</div></div>
+        <div class="result-card dim"><div class="num" id="resSkip">0</div><div class="txt">Hoppet over</div></div>
+      </div>
+      <p style="font-size:13px;color:#888;margin-top:16px;text-align:center">
+        Filer lagret i <strong>renamed/</strong> i valgt mappe
+      </p>
+      <button class="btn-primary" id="resetBtn" style="margin-top:16px">Start ny jobb</button>
+    </div>
+    <div class="log" id="logDone"></div>
+  </div>
+
+</div>
+
+<script>
+if (!('showDirectoryPicker' in window)) {
+  document.getElementById('browserWarn').style.display = 'block';
+}
+
+const SUPPORTED = new Set(['.jpg', '.jpeg', '.png', '.raf']);
+const FILENAME_COORD_RE = /_(\d+\.\d+)(N|S)_(\d+\.\d+)(E|W)/i;
+const MANUAL_COORD_RE = /(\d+),(\d+)[°\s]*(N|S)[,\s]+(\d+),(\d+)[°\s]*(Ø|E|O)/i;
+
+let dirHandle = null;
+let fileEntries = [];
+const coordCache = new Map();
+let lastNominatimCall = 0;
+
+const dropZone = document.getElementById('dropZone');
+const runBtn = document.getElementById('runBtn');
+const resetBtn = document.getElementById('resetBtn');
+const log = document.getElementById('log');
+const logDone = document.getElementById('logDone');
+const progressBar = document.getElementById('progressBar');
+const progressLabel = document.getElementById('progressLabel');
+
+function setState(name) {
+  ['stateStart','stateReady','stateRunning','stateDone'].forEach(id => {
+    document.getElementById(id).style.display = id === name ? '' : 'none';
+  });
+}
+
+dropZone.addEventListener('click', pickFolder);
+resetBtn.addEventListener('click', () => setState('stateStart'));
+
+async function pickFolder() {
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    await scanFolder();
+  } catch (e) {
+    if (e.name !== 'AbortError') console.error(e);
+  }
+}
+
+async function scanFolder() {
+  fileEntries = [];
+  let gpsCount = 0;
+
+  for await (const entry of dirHandle.values()) {
+    if (entry.kind !== 'file') continue;
+    const ext = '.' + entry.name.split('.').pop().toLowerCase();
+    if (!SUPPORTED.has(ext)) continue;
+
+    const file = await entry.getFile();
+    let hasGps = false;
+
+    try {
+      const gps = await exifr.gps(file);
+      if (gps && gps.latitude != null) hasGps = true;
+    } catch {}
+
+    if (!hasGps) {
+      if (FILENAME_COORD_RE.test(entry.name) || MANUAL_COORD_RE.test(entry.name)) hasGps = true;
+    }
+
+    if (hasGps) gpsCount++;
+    fileEntries.push({ entry, hasGps });
+  }
+
+  const total = fileEntries.length;
+
+  document.getElementById('folderName').textContent = dirHandle.name;
+  document.getElementById('folderFilesFound').textContent = `${total} bildefiler funnet`;
+  document.getElementById('statTotal').textContent = total;
+  document.getElementById('statGps').textContent = gpsCount;
+  document.getElementById('statNoGps').textContent = total - gpsCount;
+
+  setState('stateReady');
+}
+
+runBtn.addEventListener('click', run);
+
+async function run() {
+  setState('stateRunning');
+  log.innerHTML = '';
+  progressBar.style.width = '0%';
+
+  const renamedDir = await dirHandle.getDirectoryHandle('renamed', { create: true });
+  let done = 0, nogps = 0, skipped = 0;
+  const total = fileEntries.length;
+
+  for (let i = 0; i < fileEntries.length; i++) {
+    const { entry } = fileEntries[i];
+    const file = await entry.getFile();
+    const ext = '.' + entry.name.split('.').pop().toLowerCase();
+    const isJpeg = ext === '.jpg' || ext === '.jpeg';
+
+    setProgress(i, total, entry.name);
+
+    let lat = null, lon = null, source = null;
+
+    try {
+      const gps = await exifr.gps(file);
+      if (gps && gps.latitude != null) {
+        lat = gps.latitude;
+        lon = gps.longitude;
+        source = 'exif';
+      }
+    } catch {}
+
+    if (lat === null) {
+      const m1 = FILENAME_COORD_RE.exec(entry.name);
+      if (m1) {
+        lat = parseFloat(m1[1]) * (m1[2].toUpperCase() === 'S' ? -1 : 1);
+        lon = parseFloat(m1[3]) * (['W'].includes(m1[4].toUpperCase()) ? -1 : 1);
+        source = 'filename';
+      }
+    }
+
+    if (lat === null) {
+      const m2 = MANUAL_COORD_RE.exec(entry.name);
+      if (m2) {
+        lat = parseFloat(m2[1] + '.' + m2[2]) * (m2[3].toUpperCase() === 'S' ? -1 : 1);
+        lon = parseFloat(m2[4] + '.' + m2[5]) * (['W', 'O'].includes(m2[6].toUpperCase()) ? -1 : 1);
+        source = 'filename';
+      }
+    }
+
+    if (lat === null) {
+      const destName = entry.name;
+      try {
+        const existing = await renamedDir.getFileHandle(destName).catch(() => null);
+        if (existing) {
+          appendLog(`<span class="dim">[skip]</span> ${escHtml(entry.name)} — finnes allerede`);
+          skipped++;
+        } else {
+          const buf = await file.arrayBuffer();
+          const fh = await renamedDir.getFileHandle(destName, { create: true });
+          const w = await fh.createWritable();
+          await w.write(buf);
+          await w.close();
+          appendLog(`<span class="warn">[ingen GPS]</span> ${escHtml(entry.name)} — kopiert uendret`);
+          nogps++;
+        }
+      } catch (e) {
+        appendLog(`<span class="err">[feil]</span> ${escHtml(entry.name)}: ${e.message}`);
+        skipped++;
+      }
+      continue;
+    }
+
+    const latStr = formatCoord(lat, 'N', 'S');
+    const lonStr = formatCoord(lon, 'E', 'W');
+
+    let place = '';
+    try {
+      place = await getPlaceName(lat, lon);
+    } catch {}
+
+    const stem = cleanStem(entry.name.replace(/\.[^.]+$/, ''));
+    const placePart = place ? '_' + sanitize(place) : '';
+    const newName = `${stem}_${latStr}_${lonStr}${placePart}${ext}`;
+
+    try {
+      const existing = await renamedDir.getFileHandle(newName).catch(() => null);
+      if (existing) {
+        appendLog(`<span class="dim">[skip]</span> ${escHtml(newName)} — finnes allerede`);
+        skipped++;
+        continue;
+      }
+
+      let blob;
+      if (isJpeg) {
+        blob = await insertGpsToJpeg(file, lat, lon);
+      } else {
+        blob = file;
+      }
+
+      const fh = await renamedDir.getFileHandle(newName, { create: true });
+      const w = await fh.createWritable();
+      await w.write(blob);
+      await w.close();
+
+      const placeHtml = place ? ` <span class="place">${escHtml(place)}</span>` : '';
+      appendLog(`<span class="ok">[ok]</span> ${escHtml(newName)}${placeHtml}`);
+      done++;
+    } catch (e) {
+      appendLog(`<span class="err">[feil]</span> ${escHtml(entry.name)}: ${e.message}`);
+      skipped++;
+    }
+  }
+
+  setProgress(total, total, 'Ferdig');
+  document.getElementById('resDone').textContent = done;
+  document.getElementById('resNogps').textContent = nogps;
+  document.getElementById('resSkip').textContent = skipped;
+  logDone.innerHTML = log.innerHTML;
+  logDone.style.display = 'block';
+  setState('stateDone');
+}
+
+async function getPlaceName(lat, lon) {
+  const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+  if (coordCache.has(key)) return coordCache.get(key);
+
+  const now = Date.now();
+  const wait = 1100 - (now - lastNominatimCall);
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastNominatimCall = Date.now();
+
+  const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=14&accept-language=no`;
+  const r = await fetch(url, { headers: { 'User-Agent': 'GPS-Renamer/1.0' } });
+  const data = await r.json();
+  const addr = data.address || {};
+  const place = addr.farm || addr.hamlet || addr.suburb || addr.neighbourhood ||
+                addr.village || addr.town || addr.city || addr.municipality || addr.county || '';
+  coordCache.set(key, place);
+  return place;
+}
+
+async function insertGpsToJpeg(file, lat, lon) {
+  const dataUrl = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = e => res(e.target.result);
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+
+  let exifObj;
+  try { exifObj = piexif.load(dataUrl); }
+  catch { exifObj = { '0th': {}, 'Exif': {}, 'GPS': {}, '1st': {} }; }
+
+  const absLat = Math.abs(lat), absLon = Math.abs(lon);
+  exifObj.GPS[piexif.GPSIFD.GPSLatitudeRef]  = lat >= 0 ? 'N' : 'S';
+  exifObj.GPS[piexif.GPSIFD.GPSLatitude]     = ddToDms(absLat);
+  exifObj.GPS[piexif.GPSIFD.GPSLongitudeRef] = lon >= 0 ? 'E' : 'W';
+  exifObj.GPS[piexif.GPSIFD.GPSLongitude]    = ddToDms(absLon);
+
+  const exifBytes = piexif.dump(exifObj);
+  const newDataUrl = piexif.insert(exifBytes, dataUrl);
+  const res = await fetch(newDataUrl);
+  return await res.blob();
+}
+
+function ddToDms(dd) {
+  const d = Math.floor(dd);
+  const mf = (dd - d) * 60;
+  const m = Math.floor(mf);
+  const s = Math.round((mf - m) * 60 * 1e6);
+  return [[d, 1], [m, 1], [s, 1000000]];
+}
+
+function formatCoord(v, pos, neg) {
+  return `${Math.abs(v).toFixed(5)}${v >= 0 ? pos : neg}`;
+}
+
+function sanitize(s) {
+  return [...s].map(c => /[\wæøåÆØÅ-]/.test(c) ? c : '_').join('').replace(/_+/g, '_');
+}
+
+function cleanStem(stem) {
+  return stem
+    .replace(FILENAME_COORD_RE, '')
+    .replace(MANUAL_COORD_RE, '')
+    .replace(/_GPS-ligger-i-metadata/gi, '')
+    .replace(/[_\s]+$/, '');
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function appendLog(html) {
+  const line = document.createElement('div');
+  line.innerHTML = html;
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function setProgress(i, total, name) {
+  progressBar.style.width = `${Math.round((i / total) * 100)}%`;
+  progressLabel.textContent = i < total ? name : '✓ Ferdig';
+}
+</script>
+</body>
+</html>
